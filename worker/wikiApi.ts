@@ -1,12 +1,14 @@
-// /api/wiki/...: sign-in with Discord, who is a wiki editor, and the draft pages editors see.
+// /api/wiki/...: sign-in with Discord, who is a wiki editor, and the draft pages members of the
+// Discord server see.
 //
 //   GET  /api/wiki/auth/login[?return=<path>]  start a sign-in: a `state` cookie, then Discord's authorize page
 //   GET  /api/wiki/auth/callback               Discord's redirect: check `state`, exchange the code, set the session
 //   POST /api/wiki/auth/logout                 clear the session (same-origin requests only)
-//   GET  /api/wiki/me                          who is signed in and whether they are an editor (no-store)
+//   GET  /api/wiki/me                          who is signed in, whether they are in the Discord server
+//                                              and whether they are an editor (no-store)
 //   POST /api/wiki/ack                         an editor has read the first-sign-in notice (same-origin only)
-//   GET  /api/wiki/drafts/index.json           the drafts index (editors only)
-//   GET  /api/wiki/drafts/<slug>.md            a draft's markdown (editors only)
+//   GET  /api/wiki/drafts/index.json           the drafts index (members of the Discord server)
+//   GET  /api/wiki/drafts/<slug>.md            a draft's markdown (members of the Discord server)
 //   GET  /api/wiki/source?slug=<slug>          a page's file on the vault's main branch, to edit (editors only)
 //   POST /api/wiki/save                        save a page and its new images (editors only, same-origin;
 //                                              the role is looked up live, never cached; see wikiSave.ts)
@@ -125,6 +127,8 @@ export interface WikiDeps {
 export interface Me {
   signedIn: boolean;
   editor: boolean;
+  /** In the Discord server (any roles): reads drafts. */
+  member: boolean;
   userId: string | null;
   displayName: string | null;
   avatarUrl: string | null;
@@ -218,8 +222,8 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
   }
 
   /**
-   * Whether the session's user is an editor, from Discord (or, with `cached`, an answer at most
-   * ACCESS_CACHE_SECONDS old). Null when Discord could not say.
+   * Whether the session's user is in the Discord server and an editor, from Discord (or, with
+   * `cached`, an answer at most ACCESS_CACHE_SECONDS old). Null when Discord could not say.
    */
   async function access(session: Session, cached: boolean): Promise<Access | null> {
     const key = `${new URL(env.SITE_URL).origin}/api/wiki/__access/${session.sub}`;
@@ -227,7 +231,7 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
       const hit = await deps.cache.match(key).catch(() => undefined);
       if (hit) {
         const a = (await hit.json().catch(() => null)) as Access | null;
-        if (a && typeof a.editor === 'boolean') return a;
+        if (a && typeof a.editor === 'boolean' && typeof a.member === 'boolean') return a;
       }
     }
     if (!env.DISCORD_BOT_TOKEN) {
@@ -326,7 +330,7 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
     const { session, stale } = await sessionOf(request);
     const headers: Record<string, string> = { ...NO_STORE };
     if (!session) {
-      const out: Me = { signedIn: false, editor: false, userId: null, displayName: null, avatarUrl: null };
+      const out: Me = { signedIn: false, editor: false, member: false, userId: null, displayName: null, avatarUrl: null };
       const res = json(200, out, headers);
       if (stale) res.headers.append('Set-Cookie', setCookie(SESSION_COOKIE, '', 0));
       return res;
@@ -340,7 +344,7 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
         avatarUrl: avatarUrl({ userId: session.sub, guildId: env.DISCORD_GUILD_ID, memberAvatar: null, avatar: session.avatar }),
       });
     }
-    const out: Me = { signedIn: true, editor: a.editor, userId: session.sub, displayName: a.displayName, avatarUrl: a.avatarUrl };
+    const out: Me = { signedIn: true, editor: a.editor, member: a.member, userId: session.sub, displayName: a.displayName, avatarUrl: a.avatarUrl };
     if (a.editor) {
       out.editing = editingState(env);
       const ack = await verifyAck(readCookies(request.headers.get('Cookie')).get(ACK_COOKIE), secret!, deps.now());
@@ -366,6 +370,24 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
     if (!a) return failure(503, 'access_check_failed', CHECK_FAILED, {}, PRIVATE);
     if (!a.editor) return failure(403, 'not_editor', "You're signed in, but you don't have wiki access.", {}, PRIVATE);
     return { session, access: a };
+  }
+
+  /**
+   * A member of the Discord server (any roles), for reading drafts; editing stays with
+   * requireEditor. The answer is cached up to ACCESS_CACHE_SECONDS (300 s), and that cuts both ways:
+   * - someone who leaves the server is still served drafts for at most ACCESS_CACHE_SECONDS;
+   * - an open tab keeps the drafts index it already loaded until a reload, but each draft's
+   *   markdown is fetched again (no-store) and is refused once the cached answer is gone;
+   * - someone who has just joined may wait up to ACCESS_CACHE_SECONDS for drafts.
+   * Discord failing to answer is never a yes (503, not cached).
+   */
+  async function requireMember(request: Request): Promise<Response | null> {
+    const { session } = await sessionOf(request);
+    if (!session) return failure(401, 'signed_out', 'Sign in with Discord to see drafts.', {}, PRIVATE);
+    const a = await access(session, true);
+    if (!a) return failure(503, 'access_check_failed', CHECK_FAILED, {}, PRIVATE);
+    if (!a.member) return failure(403, 'not_member', "You're signed in, but you're not in the Discord server.", {}, PRIVATE);
+    return null;
   }
 
   const keyOf = (kind: string, ...parts: string[]) => `${new URL(env.SITE_URL).origin}/api/wiki/__${kind}/${parts.map(encodeURIComponent).join('/')}`;
@@ -550,8 +572,8 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
   }
 
   async function drafts(request: Request, rest: string): Promise<Response> {
-    const who = await requireEditor(request);
-    if (who instanceof Response) return who;
+    const refused = await requireMember(request);
+    if (refused) return refused;
     if (rest === 'index.json') {
       const text = await draftsIndexText();
       // Before the vault's first publish with drafts: an empty list.
@@ -614,7 +636,10 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
         return method === 'POST' ? change(request, path) : only('POST');
     }
     if (path.startsWith('image/')) return method === 'GET' ? image(request, path.slice('image/'.length)) : only('GET');
-    if (path.startsWith('drafts/')) return method === 'GET' ? drafts(request, path.slice('drafts/'.length)) : only('GET');
+    if (path.startsWith('drafts/')) {
+      // Every drafts answer, refusals included, is private to the signed-in visitor.
+      return method === 'GET' ? drafts(request, path.slice('drafts/'.length)) : new Response(null, { status: 405, headers: { Allow: 'GET', ...PRIVATE } });
+    }
     return failure(404, 'not_found', 'No such wiki API.');
   };
 }

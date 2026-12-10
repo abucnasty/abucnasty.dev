@@ -114,10 +114,10 @@ export function wikiHistoryRoute(slug: string): string {
   return `/wiki/${encodeURIComponent(slug)}/history`;
 }
 
-/** The drafts index, from the site's Worker: editors only (worker/wikiApi.ts). */
+/** The drafts index, from the site's Worker: members of the Discord server (worker/wikiApi.ts). */
 export const WIKI_DRAFTS_INDEX_URL = '/api/wiki/drafts/index.json';
 
-/** A draft's markdown, from the site's Worker: editors only. */
+/** A draft's markdown, from the site's Worker: members of the Discord server. */
 export function wikiDraftMarkdownUrl(slug: string): string {
   return `/api/wiki/drafts/${encodeURIComponent(slug)}.md`;
 }

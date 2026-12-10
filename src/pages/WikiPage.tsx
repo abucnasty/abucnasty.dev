@@ -108,7 +108,8 @@ const allPagesButton = (
 
 /**
  * /wiki (the front page, wiki/Home.md) and /wiki/<slug>; a former title's address redirects. A
- * draft shows only to a signed-in wiki editor; for anyone else it is a page that does not exist.
+ * draft shows only to a signed-in member of the Discord server; for anyone else it is a page that
+ * does not exist.
  */
 export function WikiPage() {
   const { slug: param } = useParams();
@@ -146,7 +147,7 @@ export function WikiPage() {
     // Closed before any move to another address, so the editor never opens there.
     flushSync(() => setEditing(false));
     const lead = result.unchanged ? 'Nothing had changed, so nothing was saved.' : result.draft ? 'Saved as a draft.' : 'Saved.';
-    const tail = result.unchanged ? '' : result.draft ? 'Wiki editors will see it on the site in about a minute.' : 'The site updates in about a minute; this is the saved version.';
+    const tail = result.unchanged ? '' : result.draft ? 'Discord members will see it on the site in about a minute.' : 'The site updates in about a minute; this is the saved version.';
     const message = [lead, result.notice, tail].filter(Boolean).join(' ');
     if (result.slug !== slug) {
       // Saved at another address (the page was renamed meanwhile, or saved anew under another
@@ -227,7 +228,8 @@ export function WikiPage() {
                 <WikiPageActions index={index!} page={page} markdown={shown.status === 'ready' ? shown.markdown : null} off={editingOff(session)} />
               </Suspense>
             )}
-            {!editing && (
+            {/* A draft's history is for editors (members read the draft itself only). */}
+            {!editing && (!page.draft || isEditor(session)) && (
               <Button component={RouterLink} to={wikiHistoryRoute(page.slug)} size="small" variant="text" data-wiki-history-link>
                 History
               </Button>

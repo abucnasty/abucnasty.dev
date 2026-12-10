@@ -66,7 +66,7 @@ export function WikiDeleted() {
             </Button>
           }
         >
-          Restored {done.title}. {done.draft ? 'Wiki editors will see it' : 'The site shows it'} in about a minute.
+          Restored {done.title}. {done.draft ? 'Discord members will see it' : 'The site shows it'} in about a minute.
         </Alert>
       )}
       {load.status === 'loading' && <WikiLoading label="Loading deleted pages" />}

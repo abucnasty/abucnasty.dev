@@ -35,12 +35,14 @@ export function WikiHistory() {
   const moved = movedTo(slug);
   const page = savedPage(slug)?.meta ?? (state.index ? findWikiPage(state.index, slug) : undefined);
   const path = page ? wikiPagePath(page) : null;
+  // A member reads a draft but not its history: not asked for, one sentence instead.
+  const editorsOnly = !!page?.draft && !isEditor(session);
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [done, setDone] = useState<Notice | null>(null);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
-    if (!path) return;
+    if (!path || editorsOnly) return;
     let live = true;
     // Read again after a restore: the list stays until the new one is here.
     setLoad((l) => (l.status === 'ready' && l.history.path === path ? l : { status: 'loading' }));
@@ -51,7 +53,7 @@ export function WikiHistory() {
     return () => {
       live = false;
     };
-  }, [path, attempt]);
+  }, [path, attempt, editorsOnly]);
 
   if (moved) return <Navigate to={wikiHistoryRoute(moved)} replace />;
   if (state.status === 'loading') return <WikiLoading label="Loading the history" />;
@@ -94,13 +96,18 @@ export function WikiHistory() {
           {done.text}
         </Alert>
       )}
-      {(load.status === 'loading' || (load.status === 'ready' && load.history.path !== path)) && <WikiLoading label="Loading the history" />}
-      {load.status === 'failed' && (
+      {editorsOnly && (
+        <Alert severity="info" data-wiki-draft-history>
+          A draft's history is for wiki editors.
+        </Alert>
+      )}
+      {!editorsOnly && (load.status === 'loading' || (load.status === 'ready' && load.history.path !== path)) && <WikiLoading label="Loading the history" />}
+      {!editorsOnly && load.status === 'failed' && (
         <Alert severity="error" action={<Button color="inherit" size="small" onClick={retry}>Try again</Button>}>
           {load.message}
         </Alert>
       )}
-      {load.status === 'ready' && load.history.path === path && <HistoryList page={page} history={load.history} session={session} onRestored={(n) => (setDone(n), retry())} />}
+      {!editorsOnly && load.status === 'ready' && load.history.path === path && <HistoryList page={page} history={load.history} session={session} onRestored={(n) => (setDone(n), retry())} />}
       <WikiFooter />
     </Stack>
   );
@@ -255,7 +262,7 @@ function RestoreDialog({ page, entry, onClose, onDone }: { page: WikiPageMeta; e
         return;
       }
       rememberSaved({ meta: { ...page, blob: r.blob ?? page.blob, draft: r.draft }, body: r.body ?? '', files: [], draft: r.draft, created: false, at: Date.now() });
-      onDone(r.draft ? 'Restored as a new edit. Wiki editors will see it in about a minute.' : 'Restored as a new edit. The site updates in about a minute.', 'success');
+      onDone(r.draft ? 'Restored as a new edit. Discord members will see it in about a minute.' : 'Restored as a new edit. The site updates in about a minute.', 'success');
     } catch (err) {
       setError(err instanceof SaveError ? err.message : 'Restoring failed. Nothing was changed; try again.');
     } finally {

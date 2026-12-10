@@ -108,7 +108,7 @@ function RenameDialog({ index, page, markdown, onClose }: { index: WikiIndex; pa
       const source = await loadSource(page.slug);
       const r = await renamePage({ path: source.path!, base: source.blob!, title: t, folder });
       const aliases = retitled && !page.aliases.some((a) => a.toLowerCase() === page.title.toLowerCase()) ? [...page.aliases, page.title] : page.aliases;
-      const notice: NoticeState = { notice: `Renamed. ${r.draft ? 'Wiki editors will see the new address' : 'The site updates'} in about a minute; the old title keeps leading here.` };
+      const notice: NoticeState = { notice: `Renamed. ${r.draft ? 'Discord members will see the new address' : 'The site updates'} in about a minute; the old title keeps leading here.` };
       // Be at the new address before the move is known: the page at the old one would redirect
       // there itself, without the notice.
       flushSync(() => navigate(wikiRoute(r.slug), { state: notice }));
