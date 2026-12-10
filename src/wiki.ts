@@ -137,6 +137,11 @@ function usePublishedIndex(): PublishedState {
 /** A page's markdown (no frontmatter or comments); a draft's comes from the site's Worker. */
 export async function loadWikiMarkdown(slug: string, draft = false): Promise<string> {
   const res = draft ? await fetch(wikiDraftMarkdownUrl(slug), { credentials: 'same-origin', cache: 'no-store' }) : await fetch(wikiMarkdownUrl(slug));
+  if (draft && res.status === 503) {
+    // Discord could not be asked: the footer's alert, with Try again, as for the drafts index.
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    draftsCheckFailed(body?.message ?? "Couldn't check your wiki access.");
+  }
   if (!res.ok) throw new Error(`wiki/${slug}.md: HTTP ${res.status}`);
   return res.text();
 }

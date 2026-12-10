@@ -40,7 +40,7 @@ export interface WikiPageMeta {
   /** Paths of the files it uses (as WikiFile.path). */
   files: string[];
   blob: string;
-  /** A draft: only signed-in wiki editors get it (see mergeWikiDrafts). */
+  /** A draft: only signed-in members of the Discord server get it (see mergeWikiDrafts). */
   draft?: boolean;
 }
 
