@@ -2,7 +2,7 @@
 // publishes the change (about a minute) and the next page load fetches the new index. Kept in
 // memory only.
 import { useSyncExternalStore } from 'react';
-import type { WikiFile, WikiPageMeta } from './wikiCore';
+import type { WikiFile, WikiIndex, WikiPageMeta } from './wikiCore';
 
 export interface SavedPage {
   /** The page as the index would list it (a new page is not in the index yet). */
@@ -29,6 +29,15 @@ export function rememberSaved(page: SavedPage): void {
   deleted.delete(page.meta.slug);
   moved.delete(page.meta.slug);
   bump();
+}
+
+/** The index with a page saved in this visit (and its new images) in it. */
+export function withSaved(index: WikiIndex, page: WikiPageMeta, files: WikiFile[]): WikiIndex {
+  return {
+    ...index,
+    pages: [...index.pages.filter((p) => p.slug !== page.slug), page],
+    files: [...files, ...index.files.filter((f) => !files.some((n) => n.path === f.path))],
+  };
 }
 
 export function savedPage(slug: string): SavedPage | undefined {

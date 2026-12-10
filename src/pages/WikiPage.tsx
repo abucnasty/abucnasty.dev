@@ -8,7 +8,7 @@ import { DraftBanner, DraftChip, WikiFooter, WikiSignInNotice } from '../compone
 import { WikiMarkdown } from '../components/WikiMarkdown';
 import { WikiLoadFailed, WikiLoading, WikiPageNotFound } from '../components/WikiStates';
 import { editingOff, isEditor, useWikiSession, type WikiSession } from '../wikiAuth';
-import { movedTo, savedPage, useSavedPages, wasDeleted } from '../wikiSaved';
+import { movedTo, savedPage, useSavedPages, wasDeleted, withSaved } from '../wikiSaved';
 import { layout } from '../layout';
 import { parseHeadings } from '../tableOfContents';
 import { prepareWikiSource } from '../wikiMarkdown';
@@ -22,7 +22,6 @@ import {
   useWikiIndex,
   wikiHistoryRoute,
   wikiRoute,
-  type WikiIndex,
   type WikiPageMeta,
 } from '../wiki';
 
@@ -55,15 +54,6 @@ function EditButton({ session, onClick }: { session: WikiSession; onClick: () =>
   ) : (
     button
   );
-}
-
-/** The index with a page saved in this visit (and its new images) in it. */
-function withSaved(index: WikiIndex, page: WikiPageMeta, files: WikiIndex['files']): WikiIndex {
-  return {
-    ...index,
-    pages: [...index.pages.filter((p) => p.slug !== page.slug), page],
-    files: [...files, ...index.files.filter((f) => !files.some((n) => n.path === f.path))],
-  };
 }
 
 type Body = { status: 'loading' } | { status: 'ready'; markdown: string } | { status: 'failed' };
