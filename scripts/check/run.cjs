@@ -55,6 +55,14 @@ const IGNORED_ERRORS = [
     why: 'the wiki-signin check has the wiki API answer 503 on purpose to see the "couldn\'t check your access" state',
   },
   {
+    match: '/api/wiki/drafts/index.json',
+    why: 'the wiki-signin check has the drafts answer 503 on purpose (drafts-down) to see the same "couldn\'t check your access" state',
+  },
+  {
+    match: '/api/wiki/drafts/',
+    why: 'the wiki-signin check has a draft\'s markdown answer 503 on purpose (draft-md-down) to see the same "couldn\'t check your access" state',
+  },
+  {
     match: 'status of 409',
     why: 'the wiki-editor check has saves answer 409 on purpose (a conflict to combine, a page deleted meanwhile, a taken title)',
   },

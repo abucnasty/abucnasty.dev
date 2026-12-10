@@ -40,7 +40,7 @@ export interface WikiPageMeta {
   /** Paths of the files it uses (as WikiFile.path). */
   files: string[];
   blob: string;
-  /** A draft: only signed-in wiki editors get it (see mergeWikiDrafts). */
+  /** A draft: only signed-in members of the Discord server get it (see mergeWikiDrafts). */
   draft?: boolean;
 }
 
@@ -114,10 +114,10 @@ export function wikiHistoryRoute(slug: string): string {
   return `/wiki/${encodeURIComponent(slug)}/history`;
 }
 
-/** The drafts index, from the site's Worker: editors only (worker/wikiApi.ts). */
+/** The drafts index, from the site's Worker: members of the Discord server (worker/wikiApi.ts). */
 export const WIKI_DRAFTS_INDEX_URL = '/api/wiki/drafts/index.json';
 
-/** A draft's markdown, from the site's Worker: editors only. */
+/** A draft's markdown, from the site's Worker: members of the Discord server. */
 export function wikiDraftMarkdownUrl(slug: string): string {
   return `/api/wiki/drafts/${encodeURIComponent(slug)}.md`;
 }

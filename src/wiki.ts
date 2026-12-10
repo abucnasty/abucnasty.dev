@@ -1,9 +1,10 @@
 // The wiki, fetched in the browser from the live vault: the index once per page load (shared by
-// the wiki pages and search), and a page's markdown when it opens. For a signed-in wiki editor the
-// drafts index (from the site's Worker) is merged in, with each draft marked. Types and URL
-// helpers live in wikiCore.ts and are re-exported here; the renderer is wikiMarkdown.ts.
+// the wiki pages and search), and a page's markdown when it opens. For a signed-in member of the
+// Discord server the drafts index (from the site's Worker) is merged in, with each draft marked.
+// Types and URL helpers live in wikiCore.ts and are re-exported here; the renderer is
+// wikiMarkdown.ts.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { isEditor, useWikiSession } from './wikiAuth';
+import { canReadDrafts, draftsCheckFailed, useWikiSession } from './wikiAuth';
 import {
   WIKI_DRAFTS_INDEX_URL,
   WIKI_INDEX_URL,
@@ -34,12 +35,17 @@ export function loadWikiIndex(): Promise<WikiIndex> {
   return pending;
 }
 
-/** The drafts index for editors: one fetch per sign-in, forgotten on failure or sign-out. */
+/** The drafts index for members: one fetch per sign-in, forgotten on failure or sign-out. */
 let draftsPending: Promise<WikiIndex> | null = null;
 
 function loadWikiDrafts(): Promise<WikiIndex> {
   draftsPending ??= fetch(WIKI_DRAFTS_INDEX_URL, { credentials: 'same-origin', cache: 'no-store' })
-    .then((res) => {
+    .then(async (res) => {
+      if (res.status === 503) {
+        // Discord could not be asked: say so (the footer's alert, with Try again), not an empty list.
+        const body = (await res.json().catch(() => null)) as { message?: string } | null;
+        draftsCheckFailed(body?.message ?? "Couldn't check your wiki access.");
+      }
       if (!res.ok) throw new Error(`drafts: HTTP ${res.status}`);
       return res.json();
     })
@@ -51,12 +57,12 @@ function loadWikiDrafts(): Promise<WikiIndex> {
   return draftsPending;
 }
 
-/** The drafts while the visitor is an editor; null otherwise (and while they load, or if they fail). */
-function useDrafts(editor: boolean): { drafts: WikiIndex | null; pending: boolean } {
+/** The drafts while the visitor may read them; null otherwise (and while they load, or if they fail). */
+function useDrafts(reader: boolean): { drafts: WikiIndex | null; pending: boolean } {
   const [drafts, setDrafts] = useState<WikiIndex | null>(null);
   const [done, setDone] = useState(false);
   useEffect(() => {
-    if (!editor) {
+    if (!reader) {
       draftsPending = null;
       setDrafts(null);
       setDone(false);
@@ -70,8 +76,8 @@ function useDrafts(editor: boolean): { drafts: WikiIndex | null; pending: boolea
     return () => {
       live = false;
     };
-  }, [editor]);
-  return { drafts: editor ? drafts : null, pending: editor && !done };
+  }, [reader]);
+  return { drafts: reader ? drafts : null, pending: reader && !done };
 }
 
 export type WikiIndexState = (
@@ -84,10 +90,10 @@ export type WikiIndexState = (
   draftsPending: boolean;
 };
 
-/** The wiki index for a component, with drafts for an editor: starts the shared fetches on mount. */
+/** The wiki index for a component, with drafts for a member: starts the shared fetches on mount. */
 export function useWikiIndex(): WikiIndexState {
   const session = useWikiSession();
-  const { drafts, pending } = useDrafts(isEditor(session));
+  const { drafts, pending } = useDrafts(canReadDrafts(session));
   const draftsPending = session.status === 'loading' || pending;
   const base = usePublishedIndex();
   const merged = useMemo(() => (base.index && drafts ? mergeWikiDrafts(base.index, drafts) : base.index), [base.index, drafts]);
@@ -131,6 +137,11 @@ function usePublishedIndex(): PublishedState {
 /** A page's markdown (no frontmatter or comments); a draft's comes from the site's Worker. */
 export async function loadWikiMarkdown(slug: string, draft = false): Promise<string> {
   const res = draft ? await fetch(wikiDraftMarkdownUrl(slug), { credentials: 'same-origin', cache: 'no-store' }) : await fetch(wikiMarkdownUrl(slug));
+  if (draft && res.status === 503) {
+    // Discord could not be asked: the footer's alert, with Try again, as for the drafts index.
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    draftsCheckFailed(body?.message ?? "Couldn't check your wiki access.");
+  }
   if (!res.ok) throw new Error(`wiki/${slug}.md: HTTP ${res.status}`);
   return res.text();
 }

@@ -9,6 +9,8 @@ import { useEffect, useSyncExternalStore } from 'react';
 export interface WikiMe {
   signedIn: boolean;
   editor: boolean;
+  /** In the Discord server (any roles): reads drafts. */
+  member: boolean;
   userId: string | null;
   displayName: string | null;
   avatarUrl: string | null;
@@ -22,7 +24,7 @@ export type WikiSession =
   /** Signed out, or the sign-in API could not be reached (then nobody is treated as signed in). */
   | { status: 'signed-out' }
   | { status: 'signed-in'; me: WikiMe }
-  /** Signed in, but Discord could not say whether they are an editor. */
+  /** Signed in, but Discord could not say whether they are a member or an editor. */
   | { status: 'check-failed'; me: WikiMe; message: string };
 
 const ME_URL = '/api/wiki/me';
@@ -46,7 +48,7 @@ export function loadWikiSession(again = false): Promise<void> {
     .then(async (res) => {
       const body = (await res.json().catch(() => null)) as (WikiMe & { message?: string }) | null;
       if (res.status === 503 && body?.signedIn) {
-        set({ status: 'check-failed', me: { ...body, editor: false }, message: body.message ?? "Couldn't check your wiki access." });
+        set({ status: 'check-failed', me: { ...body, editor: false, member: false }, message: body.message ?? "Couldn't check your wiki access." });
       } else if (res.ok && body?.signedIn) {
         set({ status: 'signed-in', me: body });
       } else set({ status: 'signed-out' });
@@ -70,6 +72,14 @@ export function useWikiSession(): WikiSession {
 }
 
 export const isEditor = (s: WikiSession) => s.status === 'signed-in' && s.me.editor;
+
+/** Members of the Discord server (editors among them) read drafts. */
+export const canReadDrafts = (s: WikiSession) => s.status === 'signed-in' && (s.me.member || s.me.editor);
+
+/** The drafts answered that Discord could not be asked: the same state as a failed `me`. */
+export function draftsCheckFailed(message: string): void {
+  if (state.status === 'signed-in') set({ status: 'check-failed', me: { ...state.me, editor: false, member: false }, message });
+}
 
 /** Why changing pages is off now (editing paused or not set up), or null. */
 export function editingOff(session: WikiSession): string | null {

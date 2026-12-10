@@ -4,7 +4,10 @@
 //   'signed-out'    no session
 //   'editor'        a wiki editor who has seen the first-sign-in notice
 //   'editor-first'  a wiki editor signing in for the first time on this device
-//   'member'        signed in without the Wiki Editor role
+//   'member'        in the Discord server without the Wiki Editor role: reads drafts
+//   'drafts-down'   a member whose drafts fetch finds Discord unreachable (the drafts answer 503)
+//   'draft-md-down' a member whose drafts index loads, but a draft's markdown finds Discord unreachable (503)
+//   'stranger'      signed in, but not in the Discord server
 //   'check-failed'  signed in, but Discord could not be asked (503)
 //
 // Editors also get the editor's calls: `source?slug=` (a page's file, frontmatter included, built
@@ -18,6 +21,7 @@
 // A new page whose title is a page's in the wiki fixture is answered 409 exists.
 // Sign-out and "I understand" change the persona for the rest of the context, as the cookies would.
 //
+// Drafts: `drafts/index.json` and `drafts/<slug>.md` for editors and members.
 // History: `history?path=` (anyone for a published page, editors for a draft; How to Benchmark has
 // three edits across a rename), `version?path=&ref=` and `deleted` (editors), and the changes
 // `restore`, `rename`, `delete`, `undelete` (editors; recorded in `asked.changes` as { what, body }).
@@ -84,15 +88,19 @@ const USER = { userId: '80351110224678912', displayName: 'Buc the Editor', avata
 function me(persona) {
   switch (persona) {
     case 'editor':
-      return { status: 200, body: { signedIn: true, editor: true, ...USER, firstSignIn: false } };
+      return { status: 200, body: { signedIn: true, editor: true, member: true, ...USER, firstSignIn: false } };
     case 'editor-first':
-      return { status: 200, body: { signedIn: true, editor: true, ...USER, firstSignIn: true } };
+      return { status: 200, body: { signedIn: true, editor: true, member: true, ...USER, firstSignIn: true } };
     case 'member':
-      return { status: 200, body: { signedIn: true, editor: false, ...USER, displayName: 'Just A Member' } };
+    case 'drafts-down':
+    case 'draft-md-down':
+      return { status: 200, body: { signedIn: true, editor: false, member: true, ...USER, displayName: 'Just A Member' } };
+    case 'stranger':
+      return { status: 200, body: { signedIn: true, editor: false, member: false, ...USER, displayName: 'Not In The Server' } };
     case 'check-failed':
       return { status: 503, body: { error: 'access_check_failed', message: "Couldn't check your wiki access with Discord. Try again in a minute.", signedIn: true, ...USER } };
     default:
-      return { status: 200, body: { signedIn: false, editor: false, userId: null, displayName: null, avatarUrl: null } };
+      return { status: 200, body: { signedIn: false, editor: false, member: false, userId: null, displayName: null, avatarUrl: null } };
   }
 }
 
@@ -123,7 +131,9 @@ async function install(context, base, persona = 'signed-out') {
       return route.fulfill({ status: 204 });
     }
     if (path.startsWith('drafts/')) {
-      if (!editor) return json(who === 'signed-out' ? 401 : 403, { error: 'not_editor' });
+      if (who === 'drafts-down') return json(503, { error: 'access_check_failed', message: "Couldn't check your wiki access with Discord. Try again in a minute." });
+      if (who === 'draft-md-down' && path !== 'drafts/index.json') return json(503, { error: 'access_check_failed', message: "Couldn't check your wiki access with Discord. Try again in a minute." });
+      if (!editor && who !== 'member' && who !== 'draft-md-down') return json(who === 'signed-out' ? 401 : 403, { error: who === 'signed-out' ? 'signed_out' : 'not_member' });
       const rest = path.slice('drafts/'.length);
       if (rest === 'index.json') return json(200, drafts);
       const m = /^(.+)\.md$/.exec(rest);

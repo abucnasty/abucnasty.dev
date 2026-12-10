@@ -71,7 +71,7 @@ export const wikiSx = (theme: Theme) => ({
   '& li.task-list-item': { listStyle: 'none', '& input': { mr: 1 } },
 });
 
-/** The draft a site link points at, if it is one (only an editor's index has drafts). */
+/** The draft a site link points at, if it is one (only a member's index has drafts). */
 function draftAt(ctx: WikiContext, href: string): boolean {
   const m = /^\/wiki\/([^/?#]+)/.exec(href);
   if (!m) return false;

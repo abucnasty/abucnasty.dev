@@ -22,7 +22,7 @@ export function DraftChip({ size = 'small' }: { size?: 'small' | 'medium' }) {
 export function DraftBanner() {
   return (
     <Alert severity="warning" data-wiki-draft-banner>
-      Draft — only wiki editors can see this.
+      Draft — only members of the Discord server can see this.
     </Alert>
   );
 }
@@ -141,13 +141,17 @@ export function WikiFooter() {
             <Typography variant="body2" sx={{ color: 'text.secondary' }}>
               Wiki editor
             </Typography>
+          ) : session.me.member ? (
+            <Typography variant="body2" sx={{ color: 'text.secondary' }} data-wiki-member>
+              Discord member
+            </Typography>
           ) : (
             <Typography variant="body2" sx={{ color: 'text.secondary' }} data-wiki-no-access>
-              You're signed in, but you don't have wiki access. Ask in the{' '}
+              Join the{' '}
               <Link href={socials.discord} target="_blank" rel="noopener noreferrer">
                 Discord
-              </Link>
-              .
+              </Link>{' '}
+              to read drafts.
             </Typography>
           )}
           {signOutButton}
