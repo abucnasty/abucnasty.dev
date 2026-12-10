@@ -6,6 +6,7 @@
 //   'editor-first'  a wiki editor signing in for the first time on this device
 //   'member'        in the Discord server without the Wiki Editor role: reads drafts
 //   'drafts-down'   a member whose drafts fetch finds Discord unreachable (the drafts answer 503)
+//   'draft-md-down' a member whose drafts index loads, but a draft's markdown finds Discord unreachable (503)
 //   'stranger'      signed in, but not in the Discord server
 //   'check-failed'  signed in, but Discord could not be asked (503)
 //
@@ -92,6 +93,7 @@ function me(persona) {
       return { status: 200, body: { signedIn: true, editor: true, member: true, ...USER, firstSignIn: true } };
     case 'member':
     case 'drafts-down':
+    case 'draft-md-down':
       return { status: 200, body: { signedIn: true, editor: false, member: true, ...USER, displayName: 'Just A Member' } };
     case 'stranger':
       return { status: 200, body: { signedIn: true, editor: false, member: false, ...USER, displayName: 'Not In The Server' } };
@@ -130,7 +132,8 @@ async function install(context, base, persona = 'signed-out') {
     }
     if (path.startsWith('drafts/')) {
       if (who === 'drafts-down') return json(503, { error: 'access_check_failed', message: "Couldn't check your wiki access with Discord. Try again in a minute." });
-      if (!editor && who !== 'member') return json(who === 'signed-out' ? 401 : 403, { error: who === 'signed-out' ? 'signed_out' : 'not_member' });
+      if (who === 'draft-md-down' && path !== 'drafts/index.json') return json(503, { error: 'access_check_failed', message: "Couldn't check your wiki access with Discord. Try again in a minute." });
+      if (!editor && who !== 'member' && who !== 'draft-md-down') return json(who === 'signed-out' ? 401 : 403, { error: who === 'signed-out' ? 'signed_out' : 'not_member' });
       const rest = path.slice('drafts/'.length);
       if (rest === 'index.json') return json(200, drafts);
       const m = /^(.+)\.md$/.exec(rest);

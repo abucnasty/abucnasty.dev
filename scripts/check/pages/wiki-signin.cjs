@@ -201,6 +201,17 @@ module.exports = {
     const draftCalls = wikiApiCalls(down).filter((c) => c === 'GET drafts/index.json').length;
     expect('Try again asks for the drafts once more, and no more', draftCalls === 2 && (await downAlert.count()) === 1, wikiApiCalls(down).join(', '));
 
+    // A draft page whose markdown finds Discord unreachable: the same alert, not a page load error.
+    const mdDown = await open(`/wiki/${draft.slug}`, 'desktop', { wiki: 'draft-md-down' });
+    const mdAlert = footer(mdDown).locator('[data-wiki-check-failed]');
+    await mdAlert.waitFor({ timeout: 5000 }).catch(() => {});
+    const mdText = await footer(mdDown).innerText();
+    expect(
+      "a draft's markdown answering 503 shows \"Couldn't check your wiki access with Discord.\" with Try again",
+      mdText.includes("Couldn't check your wiki access with Discord.") && /Try again/i.test(mdText) && wikiApiCalls(mdDown).some((c) => c.startsWith('GET drafts/') && c.endsWith('.md')),
+      `${mdText} :: ${wikiApiCalls(mdDown).join(', ')}`,
+    );
+
     // Back from a sign-in that did not complete: a dismissible notice.
     const back = await open('/wiki?wiki-signin=failed', 'desktop');
     const notice = main(back).locator('[data-wiki-signin-outcome]');
