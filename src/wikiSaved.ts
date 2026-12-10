@@ -9,7 +9,7 @@ export interface SavedPage {
   meta: WikiPageMeta;
   /** The saved markdown without frontmatter. */
   body: string;
-  /** Images added with the save, served by the site's Worker from the LFS bucket until the vault publishes them. */
+  /** Images added with the save (and, once remembered, with the page's earlier saves in this visit), served by the site's Worker from the LFS bucket until the vault publishes them. */
   files: WikiFile[];
   draft: boolean;
   created: boolean;
@@ -24,8 +24,17 @@ const deleted = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
 
+/**
+ * The images of `page` and of the page's earlier save in this visit: a later save sends only its
+ * own new images, and the index (loaded when the visit began) does not have the earlier ones yet.
+ */
+function withEarlierImages(page: SavedPage, earlier: SavedPage | undefined): SavedPage {
+  const kept = (earlier?.files ?? []).filter((f) => !page.files.some((n) => n.path === f.path));
+  return kept.length === 0 ? page : { ...page, files: [...page.files, ...kept] };
+}
+
 export function rememberSaved(page: SavedPage): void {
-  saved.set(page.meta.slug, page);
+  saved.set(page.meta.slug, withEarlierImages(page, saved.get(page.meta.slug)));
   deleted.delete(page.meta.slug);
   moved.delete(page.meta.slug);
   bump();
@@ -52,7 +61,7 @@ function bump() {
 /** A page was renamed: its old address goes to the new one for the rest of the visit. */
 export function rememberMoved(from: string, page: SavedPage): void {
   deleted.delete(page.meta.slug);
-  saved.set(page.meta.slug, page);
+  saved.set(page.meta.slug, withEarlierImages(page, saved.get(from) ?? saved.get(page.meta.slug)));
   if (from !== page.meta.slug) {
     moved.set(from, page.meta.slug);
     saved.delete(from);
