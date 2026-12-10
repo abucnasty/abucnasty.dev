@@ -196,7 +196,7 @@ test('me: signed out, editor (first sign-in until acknowledged), no role, not in
   const out = setup({ member: () => member([ROLE]) });
   let res = await out.req('/api/wiki/me');
   assert.equal(res.headers.get('Cache-Control'), 'no-store');
-  assert.deepEqual(await j(res), { signedIn: false, editor: false, userId: null, displayName: null, avatarUrl: null });
+  assert.deepEqual(await j(res), { signedIn: false, editor: false, member: false, userId: null, displayName: null, avatarUrl: null });
   // A forged or expired cookie is signed out, and cleared.
   res = await out.req('/api/wiki/me', { cookies: { [SESSION_COOKIE]: 'e30.AAAA' } });
   assert.equal((await j(res)).signedIn, false);
@@ -208,6 +208,7 @@ test('me: signed out, editor (first sign-in until acknowledged), no role, not in
   assert.deepEqual(await j(res), {
     signedIn: true,
     editor: true,
+    member: true,
     userId: USER,
     displayName: 'Buc the Editor',
     avatarUrl: avatarUrl({ userId: USER, guildId: GUILD, memberAvatar: null, avatar: null }),
@@ -231,13 +232,14 @@ test('me: signed out, editor (first sign-in until acknowledged), no role, not in
   assert.deepEqual(await j(await plain.req('/api/wiki/me', { cookies })), {
     signedIn: true,
     editor: false,
+    member: true,
     userId: USER,
     displayName: 'Buc',
     avatarUrl: avatarUrl({ userId: USER, guildId: GUILD, memberAvatar: null, avatar: null }),
   });
   const stranger = setup({ member: notMember });
   const s = await j(await stranger.req('/api/wiki/me', { cookies }));
-  assert.deepEqual([s.signedIn, s.editor, s.displayName], [true, false, 'Buc']);
+  assert.deepEqual([s.signedIn, s.editor, s.member, s.displayName], [true, false, false, 'Buc']);
 
   for (const failing of [() => new Response('{}', { status: 500 }), () => Response.json({ message: 'rate limited', retry_after: 2 }, { status: 429 }), () => Response.json({ code: 10004 }, { status: 404 })]) {
     const t = setup({ member: failing });
@@ -252,39 +254,95 @@ test('me: signed out, editor (first sign-in until acknowledged), no role, not in
   assert.equal((await thrown.req('/api/wiki/me', { cookies })).status, 503);
 });
 
-test('drafts: editors only, re-checked (cached a few minutes), only drafts the index lists, never cached by browsers', async () => {
+test('drafts: any member of the server (role check cached a few minutes), only drafts the index lists, never cached by browsers', async () => {
   const drafts = {
     'wiki-drafts/index.json': JSON.stringify({ schema: 1, pages: [{ slug: 'how-to-edit', title: 'How to Edit' }], files: [] }),
     'wiki-drafts/how-to-edit.md': '# Draft\n',
     'wiki-drafts/old-draft.md': 'published since',
   };
-  let roles = [ROLE];
-  const t = setup({ member: () => member(roles) }, { drafts });
+  const PRIVATE = ['private, no-store', 'Cookie'];
+  const priv = (res: Response) => [res.headers.get('Cache-Control'), res.headers.get('Vary')];
+  // A member of the server without the editor role.
+  let answer = () => member(['1']);
+  const t = setup({ member: () => answer() }, { drafts });
   const cookies = { [SESSION_COOKIE]: await session() };
-  assert.equal((await t.req('/api/wiki/drafts/index.json')).status, 401);
   let res = await t.req('/api/wiki/drafts/index.json', { cookies });
-  assert.equal(res.status, 200);
-  assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(res.status, 200, 'a member without the editor role reads the drafts index');
+  assert.deepEqual(priv(res), PRIVATE);
   assert.equal((await j(res)).pages[0].slug, 'how-to-edit');
   res = await t.req('/api/wiki/drafts/how-to-edit.md', { cookies });
-  assert.deepEqual([res.status, await res.text()], [200, '# Draft\n']);
-  assert.equal((await t.req('/api/wiki/drafts/old-draft.md', { cookies })).status, 404);
+  assert.deepEqual([res.status, await res.text(), ...priv(res)], [200, '# Draft\n', ...PRIVATE]);
+  res = await t.req('/api/wiki/drafts/old-draft.md', { cookies });
+  assert.deepEqual([res.status, ...priv(res)], [404, ...PRIVATE]);
   assert.equal((await t.req('/api/wiki/drafts/..%2Fwiki%2Findex.md', { cookies })).status, 404);
-  assert.equal((await t.req('/api/wiki/drafts/how-to-edit.md', { cookies, method: 'POST' })).status, 405);
+  res = await t.req('/api/wiki/drafts/how-to-edit.md', { cookies, method: 'POST' });
+  assert.deepEqual([res.status, ...priv(res)], [405, ...PRIVATE]);
   assert.ok(t.reads.every((k) => k.startsWith('wiki-drafts/')), t.reads.join());
+  // An editor reads them too.
+  const ed = setup({ member: () => member([ROLE]) }, { drafts });
+  assert.equal((await ed.req('/api/wiki/drafts/how-to-edit.md', { cookies })).status, 200);
 
-  // The role taken away: refused once the cached answer is gone.
-  roles = ['1'];
+  // Signed out: 401.
+  res = await t.req('/api/wiki/drafts/index.json');
+  assert.deepEqual([res.status, ...priv(res)], [401, ...PRIVATE]);
+  assert.deepEqual(await j(res), { error: 'signed_out', message: 'Sign in with Discord to see drafts.' });
+
+  // Leaving the server: the cached answer still serves until it is gone (ACCESS_CACHE_SECONDS),
+  // then a 10007 (or 10013) is refused.
+  answer = notMember;
+  assert.equal((await t.req('/api/wiki/drafts/how-to-edit.md', { cookies })).status, 200, 'the cached answer, at most ACCESS_CACHE_SECONDS old');
   t.clearCache();
   res = await t.req('/api/wiki/drafts/how-to-edit.md', { cookies });
-  assert.deepEqual([res.status, (await j(res)).error], [403, 'not_editor']);
-  const stranger = setup({ member: notMember }, { drafts });
-  assert.equal((await stranger.req('/api/wiki/drafts/index.json', { cookies })).status, 403);
-  const down = setup({ member: () => new Response('', { status: 503 }) }, { drafts });
-  assert.equal((await down.req('/api/wiki/drafts/index.json', { cookies })).status, 503);
+  assert.deepEqual([res.status, ...priv(res)], [403, ...PRIVATE]);
+  assert.deepEqual(await j(res), { error: 'not_member', message: "You're signed in, but you're not in the Discord server." });
+  res = await t.req('/api/wiki/drafts/index.json', { cookies });
+  assert.deepEqual([res.status, (await j(res)).error], [403, 'not_member']);
+  const unknownUser = setup({ member: () => Response.json({ message: 'Unknown User', code: 10013 }, { status: 404 }) }, { drafts });
+  assert.deepEqual((await j(await unknownUser.req('/api/wiki/drafts/index.json', { cookies }))).error, 'not_member');
+
+  // A cached answer without a boolean `member` is not used: Discord is asked again.
+  const stale = setup({ member: () => member(['1']) }, { drafts });
+  stale.store.set(`${SITE}/api/wiki/__access/${USER}`, JSON.stringify({ editor: false, displayName: 'Buc', avatarUrl: '' }));
+  assert.equal((await stale.req('/api/wiki/drafts/index.json', { cookies })).status, 200);
+  assert.equal(stale.calls.length, 1, 'Discord was asked again');
+
+  // Discord could not say: 503, never a yes, never cached.
+  for (const failing of [() => new Response('{}', { status: 500 }), () => Response.json({ message: 'rate limited', retry_after: 2 }, { status: 429 }), () => Response.json({ code: 10004 }, { status: 404 }), () => { throw new TypeError('network'); }]) {
+    const down = setup({ member: failing }, { drafts });
+    res = await down.req('/api/wiki/drafts/index.json', { cookies });
+    assert.deepEqual([res.status, (await j(res)).error, ...priv(res)], [503, 'access_check_failed', ...PRIVATE]);
+    assert.equal(down.store.size, 0, 'a failed check is not cached');
+  }
   // Before the vault publishes any drafts: an empty list.
-  const none = setup({ member: () => member([ROLE]) });
+  const none = setup({ member: () => member(['1']) });
   assert.deepEqual((await j(await none.req('/api/wiki/drafts/index.json', { cookies }))).pages, []);
+});
+
+test('a member without the editor role: every editor route still answers not_editor', async () => {
+  const drafts = {
+    'wiki-drafts/index.json': JSON.stringify({ schema: 1, pages: [{ slug: 'how-to-edit', title: 'How to Edit' }], files: [] }),
+    'wiki-drafts/how-to-edit.md': '# Draft\n',
+  };
+  const t = setup({ member: () => member(['1']) }, { drafts });
+  const cookies = { [SESSION_COOKIE]: await session() };
+  const draftPath = encodeURIComponent('wiki/How to Edit.md');
+  const post = { method: 'POST', cookies, headers: { Origin: SITE } };
+  const routes: Array<[string, Parameters<typeof t.req>[1]]> = [
+    ['/api/wiki/source?slug=how-to-edit', { cookies }],
+    [`/api/wiki/version?path=${draftPath}&ref=${'a'.repeat(40)}`, { cookies }],
+    ['/api/wiki/deleted', { cookies }],
+    [`/api/wiki/image/${'b'.repeat(64)}`, { cookies }],
+    [`/api/wiki/history?path=${draftPath}`, { cookies }],
+    ['/api/wiki/save', post],
+    ['/api/wiki/restore', post],
+    ['/api/wiki/rename', post],
+    ['/api/wiki/delete', post],
+    ['/api/wiki/undelete', post],
+  ];
+  for (const [path, init] of routes) {
+    const res = await t.req(path, init);
+    assert.deepEqual([res.status, (await j(res)).error], [403, 'not_editor'], path);
+  }
 });
 
 test('logout: POST from the site only; clears the session', async () => {
