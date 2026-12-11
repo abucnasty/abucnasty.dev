@@ -2,7 +2,7 @@
 // with Discord, buc-bot (the BUC_BOT binding) and the R2 bucket stood in for.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { STALE_AFTER_MS } from './bucBot.ts';
+import { FUTURE_SKEW_MS, STALE_AFTER_MS } from './bucBot.ts';
 import { avatarUrl } from './discord.ts';
 import { fakeBucBot, type FakeBucBotOptions } from './fakeBucBot.ts';
 import {
@@ -244,6 +244,10 @@ test('me: signed out, editor (first sign-in until acknowledged), not an editor, 
     ['bad answer', setup({ wikiMember: async () => ({ syncedAt: T0, member: { editor: true, displayName: 'x', avatarUrl: 'javascript:alert(1)' } }) as any }), /not an answer/],
     ['editor not a boolean', setup({ wikiMember: async () => ({ syncedAt: T0, member: { editor: 'yes', displayName: 'x', avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png' } }) as any }), /not an answer/],
     ['old answer shape', setup({ wikiMember: async () => ({ syncedAt: T0, member: { displayName: 'x', avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png' } }) as any }), /not an answer/],
+    ['syncedAt NaN', setup({ wikiMember: async () => ({ syncedAt: NaN, member: { editor: true, displayName: 'x', avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png' } }) }), /not an answer/],
+    ['syncedAt Infinity', setup({ wikiMember: async () => ({ syncedAt: Infinity, member: { editor: true, displayName: 'x', avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png' } }) }), /not an answer/],
+    ['syncedAt not a number', setup({ wikiMember: async () => ({ syncedAt: String(T0), member: { editor: true, displayName: 'x', avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png' } }) as any }), /not an answer/],
+    ['syncedAt in the future', setup({ syncedAt: () => T0 + FUTURE_SKEW_MS + 1000 }), /stamped in the future/],
     ['no binding', setup({}, { noBinding: true }), /BUC_BOT binding is missing/],
   ];
   for (const [why, t, logged] of cantSay) {
@@ -254,8 +258,22 @@ test('me: signed out, editor (first sign-in until acknowledged), not an editor, 
     assert.match(body.message, /Couldn't check your wiki access/);
     assert.ok(t.logs.some((l) => logged.test(l)), `${why}: ${t.logs.join(' | ')}`);
   }
-  // Just inside the threshold is still an answer.
+  // Just inside the threshold is still an answer, and so is a small clock skew ahead.
   assert.equal((await j(await setup({ syncedAt: () => T0 - STALE_AFTER_MS + 60_000 }).req('/api/wiki/me', { cookies }))).editor, true);
+  assert.equal((await j(await setup({ syncedAt: () => T0 + FUTURE_SKEW_MS - 1000 }).req('/api/wiki/me', { cookies }))).editor, true);
+
+  // Age is measured once the bot has answered: a list 1 ms inside the limit when asked, answered
+  // 10 ms later, is too old.
+  let slow!: ReturnType<typeof setup>;
+  slow = setup({
+    wikiMember: async () => {
+      const answer = { syncedAt: T0 - STALE_AFTER_MS + 1, member: { editor: true, displayName: 'x', avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png' } };
+      slow.tick(10);
+      return answer;
+    },
+  });
+  res = await slow.req('/api/wiki/me', { cookies });
+  assert.deepEqual([res.status, (await j(res)).error], [503, 'access_check_failed']);
 });
 
 test('drafts: any member of the server, re-checked on each request, only drafts the index lists, never cached by browsers', async () => {
@@ -340,6 +358,21 @@ test('a member without the editor role: every editor route still answers not_edi
   for (const [path, init] of routes) {
     const res = await t.req(path, init);
     assert.deepEqual([res.status, (await j(res)).error], [403, 'not_editor'], path);
+  }
+  // The bot can't say: every editor route and both draft routes answer 503, never 403 or a yes.
+  const ok = 'https://cdn.discordapp.com/embed/avatars/0.png';
+  const downs: Array<[string, FakeBucBotOptions, { noBinding?: boolean }]> = [
+    ['binding error', { wikiMember: () => Promise.reject(new Error('Worker "buc-bot" not found')) }, {}],
+    ['malformed answer', { wikiMember: async () => ({ syncedAt: T0, member: { editor: 'yes', displayName: 'x', avatarUrl: ok } }) as any }, {}],
+    ['never synced', { syncedAt: () => null }, {}],
+    ['no binding', {}, { noBinding: true }],
+  ];
+  for (const [why, bot, o] of downs) {
+    const d = setup({ editor: () => true, ...bot }, { drafts, ...o });
+    for (const [path, init] of [...routes, ['/api/wiki/drafts/index.json', { cookies }], ['/api/wiki/drafts/how-to-edit.md', { cookies }]] as typeof routes) {
+      const res = await d.req(path, init);
+      assert.deepEqual([res.status, (await j(res)).error], [503, 'access_check_failed'], `${why}: ${path}`);
+    }
   }
 });
 

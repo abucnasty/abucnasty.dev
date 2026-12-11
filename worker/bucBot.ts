@@ -39,6 +39,8 @@ export interface BucBotApi {
 
 /** Older than this, the bot's list is not trusted (its hourly sync has missed twice). */
 export const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
+/** A sync stamped further ahead of this Worker's clock than this is not trusted. */
+export const FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 /**
  * Someone's standing in the server, from the bot: their entry (a member, editor or not), null when
@@ -47,7 +49,8 @@ export const STALE_AFTER_MS = 2 * 60 * 60 * 1000;
 export async function wikiRole(
   bot: BucBotApi | undefined,
   userId: string,
-  now: number,
+  /** Read once the bot has answered, so a slow call can't carry a list past STALE_AFTER_MS. */
+  now: () => number,
 ): Promise<{ ok: true; member: WikiMemberAnswer['member'] } | { ok: false; reason: string }> {
   if (!bot) return { ok: false, reason: 'the BUC_BOT binding is missing' };
   let a: WikiMemberAnswer;
@@ -57,8 +60,10 @@ export async function wikiRole(
     return { ok: false, reason: `buc-bot: ${err instanceof Error ? err.message : String(err)}` };
   }
   if (!a || typeof a !== 'object') return { ok: false, reason: 'buc-bot: not an answer' };
-  if (typeof a.syncedAt !== 'number') return { ok: false, reason: 'buc-bot has never synced the members' };
-  const age = now - a.syncedAt;
+  if (a.syncedAt === null) return { ok: false, reason: 'buc-bot has never synced the members' };
+  if (typeof a.syncedAt !== 'number' || !Number.isFinite(a.syncedAt)) return { ok: false, reason: 'buc-bot: not an answer' };
+  const age = now() - a.syncedAt;
+  if (age < -FUTURE_SKEW_MS) return { ok: false, reason: 'buc-bot: its last sync is stamped in the future' };
   if (age > STALE_AFTER_MS) return { ok: false, reason: `buc-bot last synced the members ${Math.round(age / 60000)} minutes ago` };
   const m = a.member;
   if (m === null) return { ok: true, member: null };

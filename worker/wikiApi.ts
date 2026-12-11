@@ -221,7 +221,7 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
    * else's are from their session.
    */
   async function access(session: Session): Promise<Access | null> {
-    const r = await wikiRole(env.BUC_BOT, session.sub, deps.now());
+    const r = await wikiRole(env.BUC_BOT, session.sub, deps.now);
     if (!r.ok) {
       log(`wiki access: ${r.reason}`);
       return null;
