@@ -1,5 +1,6 @@
 // A stand-in for the BUC_BOT binding (bucBot.ts), for the Worker's tests. Each call is recorded as
-// { method: 'RPC', url: 'buc-bot/<method>', body: <argument> } in the test's own call list.
+// { method: 'RPC', url: 'buc-bot/<method>', body: <argument> } in the test's own call list;
+// wikiMember's record also has `opts`, its second argument (`{ fresh: true }` on writes).
 import type { AnnounceResult, BucBotApi, WikiEdit, WikiMemberAnswer } from './bucBot.ts';
 
 export interface FakeBucBotOptions {
@@ -9,17 +10,17 @@ export interface FakeBucBotOptions {
   editor?: () => boolean;
   displayName?: string;
   avatarUrl?: string;
-  /** The bot's last full sync (default: now). null: never synced. */
+  /** When Discord gave the answer (default: now). null: no time. */
   syncedAt?: () => number | null;
-  /** Replaces wikiMember (to answer something else, or throw). */
+  /** Replaces wikiMember (to answer something else, or throw); the call is still recorded. */
   wikiMember?: () => Promise<WikiMemberAnswer>;
   announce?: (edit: WikiEdit) => AnnounceResult | Promise<AnnounceResult>;
 }
 
-export function fakeBucBot(o: FakeBucBotOptions, calls: Array<{ method: string; url: string; body?: any }>, now: () => number): BucBotApi {
+export function fakeBucBot(o: FakeBucBotOptions, calls: Array<{ method: string; url: string; body?: any; opts?: any }>, now: () => number): BucBotApi {
   return {
-    async wikiMember(userId) {
-      calls.push({ method: 'RPC', url: 'buc-bot/wikiMember', body: userId });
+    async wikiMember(userId, opts) {
+      calls.push({ method: 'RPC', url: 'buc-bot/wikiMember', body: userId, opts });
       if (o.wikiMember) return o.wikiMember();
       const syncedAt = o.syncedAt ? o.syncedAt() : now();
       const inServer = o.member ? o.member() : true;

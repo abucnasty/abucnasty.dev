@@ -38,7 +38,7 @@ interface Options {
   editor?: () => boolean;
   /** Whether the user is in the server (buc-bot's answer); default yes. */
   member?: () => boolean;
-  /** buc-bot's last full sync; default now. */
+  /** When Discord gave buc-bot's answer; default now. */
   syncedAt?: () => number | null;
   readOnly?: boolean;
   /** Answers of PATCH refs/heads/main in turn (true: moved; false: not a fast-forward). */
@@ -50,7 +50,7 @@ interface Options {
 }
 
 async function setup(o: Options = {}) {
-  const calls: Array<{ method: string; url: string; body?: any }> = [];
+  const calls: Array<{ method: string; url: string; body?: any; opts?: any }> = [];
   const logs: string[] = [];
   const objects = new Map<string, { bytes: Uint8Array; opts: unknown }>();
   const stamps: number[] = [];
@@ -180,6 +180,7 @@ test('save: re-checks the role, then blob, tree, commit and ref in order, as the
     'RPC buc-bot/announceWikiEdit',
   ]);
   assert.equal(t.calls[0].body, USER);
+  assert.deepEqual(t.calls[0].opts, { fresh: true }, 'a save asks Discord now, not the bot\'s cache');
   const by = (p: string) => t.calls.find((c) => c.url === `${REPO}${p}` && c.method !== 'GET')!.body;
   const text = '---\naliases: [Benchmarking]\n---\n\n# How to benchmark\n\nNew text.\n';
   assert.equal(Buffer.from(by('/git/blobs').content, 'base64').toString(), text, 'frontmatter put back unchanged');
@@ -255,12 +256,12 @@ test('save: a lost role is a 403 with no commit, checked on the save itself', as
   assert.equal(other.status, 403);
 });
 
-test('save: only an editor in buc-bot\'s current list writes; a member without the role, a non-member and a stale list are refused with no commit', async () => {
+test('save: only an editor by buc-bot\'s fresh answer writes; a member without the role, a non-member and a stale answer are refused with no commit', async () => {
   const refused: Array<[string, Options, number, string]> = [
     ['member without the role', { editor: () => false }, 403, 'not_editor'],
     ['not in the server', { member: () => false }, 403, 'not_editor'],
-    ['never synced', { syncedAt: () => null }, 503, 'access_check_failed'],
-    ['stale list', { syncedAt: () => T0 - STALE_AFTER_MS - 1000 }, 503, 'access_check_failed'],
+    ['no answer time', { syncedAt: () => null }, 503, 'access_check_failed'],
+    ['stale answer', { syncedAt: () => T0 - STALE_AFTER_MS - 1000 }, 503, 'access_check_failed'],
   ];
   for (const [why, o, status, error] of refused) {
     const t = await setup(o);
@@ -268,7 +269,7 @@ test('save: only an editor in buc-bot\'s current list writes; a member without t
     assert.deepEqual([res.status, (await j(res)).error], [status, error], why);
     assert.equal(t.github().length, 0, why);
   }
-  // The editor, with a list just inside the threshold, saves.
+  // The editor, with an answer just inside the threshold, saves.
   const ok = await setup({ syncedAt: () => T0 - STALE_AFTER_MS + 60_000 });
   assert.equal((await ok.save(await edit())).status, 200);
 });

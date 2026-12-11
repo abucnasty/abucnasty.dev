@@ -35,11 +35,11 @@
 // Sessions are signed cookies (session.ts), 30 days per device, with no server-side store. The
 // Discord access token is used once in the callback (to read who signed in) and then dropped.
 // A member is anyone in the Discord server (they read drafts); an editor is a member holding its
-// Wiki Editor role. buc-bot keeps the server's members (bucBot.ts) and every request that needs
-// it asks the bot over the BUC_BOT service binding, saves included; the answer is strongly
-// consistent, so nothing is cached here. When the bot cannot
-// answer, or its list is more than 2 hours old, the answer is a 503 "couldn't check", never a yes
-// and never a silent no.
+// Wiki Editor role. Every request that needs it asks buc-bot over the BUC_BOT service binding
+// (bucBot.ts), which looks the user up in Discord. Reads may get an answer the bot kept for up to
+// 60 s; every write (saves, renames, deletions, restores) asks with `fresh: true`, so the bot asks
+// Discord again. Nothing is cached here. When the bot cannot answer, or its answer is more than
+// 5 minutes old, the answer is a 503 "couldn't check", never a yes and never a silent no.
 //
 // Everything outside Workers globals is passed in (fetch, a cache, the bucket, the clock), so the
 // whole flow is unit-tested under Node (wikiApi.test.ts).
@@ -151,6 +151,9 @@ const failure = (status: number, error: string, message: string, extra: object =
   json(status, { error, message, ...extra }, headers);
 
 const CHECK_FAILED = "Couldn't check your wiki access with Discord. Try again in a minute.";
+/** How a request asks buc-bot: writes pass FRESH, so the bot asks Discord instead of its cache. */
+type Fresh = { fresh?: boolean };
+const FRESH: Fresh = Object.freeze({ fresh: true });
 
 function redirect(location: string, cookies: string[] = []): Response {
   const headers = new Headers({ Location: location, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
@@ -218,10 +221,10 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
   /**
    * Whether the session's user is in the Discord server and an editor, from buc-bot. Null when the
    * bot could not say. A member's name and avatar are the server's (as the bot has them); anyone
-   * else's are from their session.
+   * else's are from their session. `fresh` (writes) skips the bot's 60 s cache.
    */
-  async function access(session: Session): Promise<Access | null> {
-    const r = await wikiRole(env.BUC_BOT, session.sub, deps.now);
+  async function access(session: Session, opts?: Fresh): Promise<Access | null> {
+    const r = await wikiRole(env.BUC_BOT, session.sub, deps.now, opts);
     if (!r.ok) {
       log(`wiki access: ${r.reason}`);
       return null;
@@ -329,11 +332,14 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
     return new Response(null, { status: 204, headers });
   }
 
-  /** The editor's session and access (checked now), or the response refusing the request. */
-  async function requireEditor(request: Request, what = 'to see drafts'): Promise<{ session: Session; access: Access } | Response> {
+  /**
+   * The editor's session and access (checked now), or the response refusing the request. Writes
+   * pass `{ fresh: true }`.
+   */
+  async function requireEditor(request: Request, what = 'to see drafts', opts?: Fresh): Promise<{ session: Session; access: Access } | Response> {
     const { session } = await sessionOf(request);
     if (!session) return failure(401, 'signed_out', `Sign in as a wiki editor ${what}.`, {}, PRIVATE);
-    const a = await access(session);
+    const a = await access(session, opts);
     if (!a) return failure(503, 'access_check_failed', CHECK_FAILED, {}, PRIVATE);
     if (!a.editor) return failure(403, 'not_editor', "You're signed in, but you don't have wiki access.", {}, PRIVATE);
     return { session, access: a };
@@ -342,14 +348,14 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
   /**
    * A member of the Discord server (any roles), for reading drafts; editing stays with
    * requireEditor. Checked with buc-bot on every request: someone who leaves the server is refused
-   * on their next request (an open tab keeps the drafts index it already loaded until a reload,
-   * but each draft's markdown is fetched again, no-store). The bot failing to answer, or a list
-   * more than 2 hours old, is never a yes (503).
+   * within 60 s (the bot's cache; an open tab keeps the drafts index it already loaded until a
+   * reload, but each draft's markdown is fetched again, no-store). The bot failing to answer, or an
+   * answer more than 5 minutes old, is never a yes (503).
    */
-  async function requireMember(request: Request): Promise<Response | null> {
+  async function requireMember(request: Request, opts?: Fresh): Promise<Response | null> {
     const { session } = await sessionOf(request);
     if (!session) return failure(401, 'signed_out', 'Sign in with Discord to see drafts.', {}, PRIVATE);
-    const a = await access(session);
+    const a = await access(session, opts);
     if (!a) return failure(503, 'access_check_failed', CHECK_FAILED, {}, PRIVATE);
     if (!a.member) return failure(403, 'not_member', "You're signed in, but you're not in the Discord server.", {}, PRIVATE);
     return null;
@@ -495,11 +501,11 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
     }
   }
 
-  /** A change to a page: same-origin, the emergency stop, then the editor role looked up live. */
+  /** A change to a page: same-origin, the emergency stop, then the editor role asked of Discord now. */
   async function change(request: Request, action: PageAction): Promise<Response> {
     if (!sameOrigin(request)) return failure(403, 'cross_origin', 'Change pages from the site itself.');
     if (editingState(env) === 'read-only') return editingRefusal(env)!;
-    const who = await requireEditor(request, 'to change pages');
+    const who = await requireEditor(request, 'to change pages', FRESH);
     if (who instanceof Response) return who;
     return changePage(env, pageDeps, request, { id: who.session.sub, displayName: who.access.displayName }, action);
   }
@@ -526,7 +532,7 @@ export function createWikiApi(env: WikiEnv, deps: WikiDeps) {
     if (!sameOrigin(request)) return failure(403, 'cross_origin', 'Save from the site itself.');
     // The emergency stop answers before anything else, signed in or not.
     if (editingState(env) === 'read-only') return save(env, saveDeps, request, { id: '', displayName: '' });
-    const who = await requireEditor(request, 'to save');
+    const who = await requireEditor(request, 'to save', FRESH);
     if (who instanceof Response) return who;
     return save(env, saveDeps, request, { id: who.session.sub, displayName: who.access.displayName });
   }

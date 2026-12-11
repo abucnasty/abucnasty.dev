@@ -31,7 +31,7 @@ interface Discord {
 
 function setup(bot: FakeBucBotOptions = {}, opts: { drafts?: Record<string, string>; secret?: string; discord?: Discord; noBinding?: boolean } = {}) {
   const discord = opts.discord ?? {};
-  const rpc: Array<{ method: string; url: string; body?: any }> = [];
+  const rpc: Array<{ method: string; url: string; body?: any; opts?: any }> = [];
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const logs: string[] = [];
   let now = T0;
@@ -203,7 +203,7 @@ test('me: signed out, editor (first sign-in until acknowledged), not an editor, 
     // No GitHub App in these tests: editing is not set up.
     editing: 'unavailable',
   });
-  assert.deepEqual(ed.rpc[0], { method: 'RPC', url: 'buc-bot/wikiMember', body: USER });
+  assert.deepEqual(ed.rpc[0], { method: 'RPC', url: 'buc-bot/wikiMember', body: USER, opts: undefined });
   // Acknowledging: same-origin only, then not shown again for this user on this device.
   assert.equal((await ed.req('/api/wiki/ack', { method: 'POST', cookies, headers: { Origin: 'https://evil.example' } })).status, 403);
   const ack = await ed.req('/api/wiki/ack', { method: 'POST', cookies, headers: { Origin: SITE } });
@@ -212,7 +212,7 @@ test('me: signed out, editor (first sign-in until acknowledged), not an editor, 
   assert.match(ackCookie.line, /HttpOnly; Secure; SameSite=Lax/);
   res = await ed.req('/api/wiki/me', { cookies: { ...cookies, [ACK_COOKIE]: ackCookie.value } });
   assert.equal((await j(res)).firstSignIn, false);
-  assert.equal(ed.rpc.length, 2, 'each request asks the bot (nothing cached)');
+  assert.equal(ed.rpc.length, 2, 'each request asks the bot (nothing cached on the site)');
 
   // In the server without the role: a member, with the server's name and avatar (as the bot has them).
   const plain = setup({ editor: () => false, displayName: 'Buc in the Server', avatarUrl: serverAvatar });
@@ -235,11 +235,11 @@ test('me: signed out, editor (first sign-in until acknowledged), not an editor, 
     avatarUrl: avatarUrl({ userId: USER, guildId: GUILD, memberAvatar: null, avatar: null }),
   });
 
-  // The bot can't say: never synced, its list older than 2 hours, the call failing, a nonsense
+  // The bot can't say: no answer time, an answer older than 5 minutes, the call failing, a nonsense
   // answer, no binding. Never a yes, never a silent no.
   const cantSay: Array<[string, ReturnType<typeof setup>, RegExp]> = [
-    ['never synced', setup({ syncedAt: () => null }), /never synced/],
-    ['stale', setup({ syncedAt: () => T0 - STALE_AFTER_MS - 1000 }), /last synced the members 120 minutes ago/],
+    ['no answer time', setup({ syncedAt: () => null }), /buc-bot gave no answer time/],
+    ['stale', setup({ syncedAt: () => T0 - STALE_AFTER_MS - 1000 }), /buc-bot's answer is 5 minutes old/],
     ['binding error', setup({ wikiMember: () => Promise.reject(new Error('Worker "buc-bot" not found')) }), /buc-bot: Worker "buc-bot" not found/],
     ['bad answer', setup({ wikiMember: async () => ({ syncedAt: T0, member: { editor: true, displayName: 'x', avatarUrl: 'javascript:alert(1)' } }) as any }), /not an answer/],
     ['editor not a boolean', setup({ wikiMember: async () => ({ syncedAt: T0, member: { editor: 'yes', displayName: 'x', avatarUrl: 'https://cdn.discordapp.com/embed/avatars/0.png' } }) as any }), /not an answer/],
@@ -262,7 +262,7 @@ test('me: signed out, editor (first sign-in until acknowledged), not an editor, 
   assert.equal((await j(await setup({ syncedAt: () => T0 - STALE_AFTER_MS + 60_000 }).req('/api/wiki/me', { cookies }))).editor, true);
   assert.equal((await j(await setup({ syncedAt: () => T0 + FUTURE_SKEW_MS - 1000 }).req('/api/wiki/me', { cookies }))).editor, true);
 
-  // Age is measured once the bot has answered: a list 1 ms inside the limit when asked, answered
+  // Age is measured once the bot has answered: an answer 1 ms inside the limit when asked, returned
   // 10 ms later, is too old.
   let slow!: ReturnType<typeof setup>;
   slow = setup({
@@ -311,7 +311,8 @@ test('drafts: any member of the server, re-checked on each request, only drafts 
   assert.deepEqual(await j(res), { error: 'signed_out', message: 'Sign in with Discord to see drafts.' });
   assert.equal(t.rpc.length, asked);
 
-  // Leaving the server: refused on the next request (nothing cached).
+  // Leaving the server: refused on the next request here (nothing cached on the site; the bot's own
+  // cache keeps an answer for at most 60 s).
   inServer = false;
   res = await t.req('/api/wiki/drafts/how-to-edit.md', { cookies });
   assert.deepEqual([res.status, ...priv(res)], [403, ...PRIVATE]);
@@ -319,7 +320,7 @@ test('drafts: any member of the server, re-checked on each request, only drafts 
   res = await t.req('/api/wiki/drafts/index.json', { cookies });
   assert.deepEqual([res.status, (await j(res)).error], [403, 'not_member']);
 
-  // The bot can't say (never synced, stale, binding error, no binding): 503, never a yes.
+  // The bot can't say (no answer time, stale, binding error, no binding): 503, never a yes.
   for (const down of [
     setup({ syncedAt: () => null }, { drafts }),
     setup({ syncedAt: () => T0 - STALE_AFTER_MS - 1000 }, { drafts }),
@@ -364,7 +365,7 @@ test('a member without the editor role: every editor route still answers not_edi
   const downs: Array<[string, FakeBucBotOptions, { noBinding?: boolean }]> = [
     ['binding error', { wikiMember: () => Promise.reject(new Error('Worker "buc-bot" not found')) }, {}],
     ['malformed answer', { wikiMember: async () => ({ syncedAt: T0, member: { editor: 'yes', displayName: 'x', avatarUrl: ok } }) as any }, {}],
-    ['never synced', { syncedAt: () => null }, {}],
+    ['no answer time', { syncedAt: () => null }, {}],
     ['no binding', {}, { noBinding: true }],
   ];
   for (const [why, bot, o] of downs) {
@@ -374,6 +375,49 @@ test('a member without the editor role: every editor route still answers not_edi
       assert.deepEqual([res.status, (await j(res)).error], [503, 'access_check_failed'], `${why}: ${path}`);
     }
   }
+});
+
+test('every write asks buc-bot with fresh: true; reads use its cached answer', async () => {
+  const drafts = {
+    'wiki-drafts/index.json': JSON.stringify({ schema: 1, pages: [{ slug: 'how-to-edit', title: 'How to Edit' }], files: [] }),
+    'wiki-drafts/how-to-edit.md': '# Draft\n',
+  };
+  const t = setup({}, { drafts });
+  const cookies = { [SESSION_COOKIE]: await session() };
+  const draftPath = encodeURIComponent('wiki/How to Edit.md');
+  const post = { method: 'POST', cookies, headers: { Origin: SITE } };
+  const writes: Array<[string, Parameters<typeof t.req>[1]]> = [
+    ['/api/wiki/save', post],
+    ['/api/wiki/restore', post],
+    ['/api/wiki/rename', post],
+    ['/api/wiki/delete', post],
+    ['/api/wiki/undelete', post],
+  ];
+  const reads: Array<[string, Parameters<typeof t.req>[1]]> = [
+    ['/api/wiki/me', { cookies }],
+    ['/api/wiki/source?slug=how-to-edit', { cookies }],
+    [`/api/wiki/version?path=${draftPath}&ref=${'a'.repeat(40)}`, { cookies }],
+    ['/api/wiki/deleted', { cookies }],
+    [`/api/wiki/image/${'b'.repeat(64)}`, { cookies }],
+    // A draft's history: a published page's history does not ask the bot.
+    [`/api/wiki/history?path=${draftPath}`, { cookies }],
+    ['/api/wiki/drafts/index.json', { cookies }],
+    ['/api/wiki/drafts/how-to-edit.md', { cookies }],
+  ];
+  for (const [routes, fresh] of [[writes, true], [reads, false]] as const) {
+    for (const [path, init] of routes) {
+      const asked = t.rpc.length;
+      await t.req(path, init);
+      const calls = t.rpc.slice(asked).filter((c) => c.url === 'buc-bot/wikiMember');
+      assert.equal(calls.length, 1, path);
+      assert.equal(calls[0].opts?.fresh === true, fresh, `${path}: ${JSON.stringify(calls[0].opts)}`);
+    }
+  }
+  // A failed fresh lookup is a 503, never retried from the cache.
+  const down = setup({ wikiMember: () => Promise.reject(new Error('Discord answered 500')) });
+  const res = await down.req('/api/wiki/save', post);
+  assert.deepEqual([res.status, (await j(res)).error], [503, 'access_check_failed']);
+  assert.deepEqual(down.rpc.map((c) => c.opts), [{ fresh: true }]);
 });
 
 test('logout: POST from the site only; clears the session', async () => {
